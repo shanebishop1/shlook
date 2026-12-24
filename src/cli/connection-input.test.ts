@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { PassThrough } from "node:stream";
+
 import { expect, test } from "vitest";
 
 import { readConnectionToken } from "../cli";
@@ -104,4 +106,26 @@ test("continues reading piped connection tokens without prompting", async () => 
   expect(output.chunks).toEqual([]);
   expect(input.rawModes).toEqual([]);
   expectTerminalRestored(input);
+});
+
+test("pauses a never-read TTY stream after reading so it cannot keep the process alive", async () => {
+  // A real stream that has never been read reports isPaused() as false, like a fresh process.stdin.
+  const input = Object.assign(new PassThrough(), {
+    isTTY: true,
+    isRaw: false,
+    setRawMode(mode: boolean) {
+      input.isRaw = mode;
+    },
+  });
+  const output = secretOutput();
+  expect(input.isPaused()).toBe(false);
+  expect(input.readableFlowing).toBeNull();
+  const reading = readConnectionToken(input, output.stream);
+
+  input.write("typed-token\r");
+
+  await expect(reading).resolves.toBe("typed-token");
+  expect(input.readableFlowing).toBe(false);
+  expect(input.isRaw).toBe(false);
+  expect(input.listenerCount("data")).toBe(0);
 });

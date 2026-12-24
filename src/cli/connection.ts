@@ -8,6 +8,7 @@ import {
 import { authenticatedFetch } from "./http.ts";
 import { AuthenticatedRedirectError, CliError } from "./errors.ts";
 import { defaultOrigins, origins } from "./origins.ts";
+import { discardBody } from "./response-body.ts";
 import type { ConnectionTokenInput, ConnectionTokenPrompt, CliDependencies } from "./types.ts";
 import {
   effectiveTokenEnv,
@@ -31,7 +32,9 @@ export function readConnectionToken(
   prompt: ConnectionTokenPrompt,
 ): Promise<string> {
   const interactive = input.isTTY === true;
-  const initiallyPaused = input.isPaused();
+  // A stream that has never been read, such as a fresh process.stdin, reports isPaused() as false
+  // but is not flowing. Pause it afterwards so a terminal cannot keep the process alive.
+  const initiallyPaused = input.isPaused() || input.readableFlowing === null;
   const initiallyRaw = input.isRaw === true;
 
   return new Promise((resolve, reject) => {
@@ -141,6 +144,7 @@ async function verifyConnectionHealth(response: Response): Promise<void> {
       .trim()
       .toLowerCase();
     if (response.status === 204 || contentType !== "application/json" || response.body === null) {
+      await discardBody(response);
       throw new Error("invalid health response");
     }
 
@@ -261,6 +265,7 @@ export async function connect(
     );
   }
   if (!response.ok) {
+    await discardBody(response);
     throw new CliError(
       "connection_verification_failed",
       `connection verification failed with status ${response.status}`,
@@ -378,12 +383,14 @@ export async function connectNamed(
   } catch {
     throw new CliError("connection_verification_failed", "connection verification failed");
   }
-  if (!response.ok)
+  if (!response.ok) {
+    await discardBody(response);
     throw new CliError(
       "connection_verification_failed",
       `connection verification failed with status ${response.status}`,
       response.status,
     );
+  }
   await verifyConnectionHealth(response);
   if (dependencies.saveProfileCredential === undefined)
     throw new CliError("connection_persistence_failed", "unable to save connection credential");

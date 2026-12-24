@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { request as httpRequest } from "node:http";
+import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { request as httpsRequest, createServer as createHttpsServer } from "node:https";
 import {
   copyFileSync,
@@ -205,6 +205,70 @@ function proxyResponse(port: number, connectHost: string, host: string, path: st
     request.end();
   });
 }
+
+test("built CLI exits after verify even when the artifact body never ends", async () => {
+  const temp = realpathSync(mkdtempSync(join(tmpdir(), "shlook-cli-exit-")));
+  const assetId = "00000000-0000-4000-8000-000000000000";
+  const server = createHttpServer((request, response) => {
+    if (request.url === `/api/assets/${assetId}`) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ asset: { id: assetId, state: "live" } }));
+      return;
+    }
+    // Send part of the artifact and never finish it: verify must not wait for the rest.
+    response.writeHead(200, { "content-type": "text/html" });
+    response.write("<!doctype html><h1>still loading");
+  });
+  let child: ReturnType<typeof spawn> | undefined;
+  try {
+    await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const env: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH,
+      HOME: temp,
+      XDG_CONFIG_HOME: temp,
+      SHLOOK_API_TOKEN_LOCAL: `shlook_api_v1_${"a".repeat(43)}`,
+    };
+    const cliPath = join(repo, "dist/cli.js");
+    run(
+      process.execPath,
+      [
+        cliPath,
+        "instance",
+        "add",
+        "local",
+        "--url",
+        `http://127.0.0.1:${address.port}`,
+        "--allow-loopback-http",
+      ],
+      { cwd: temp, env },
+    );
+    const verifying = spawn(
+      process.execPath,
+      [cliPath, "verify", assetId, "--instance", "local", "--json"],
+      { cwd: temp, env, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    child = verifying;
+    let stdout = "";
+    let stderr = "";
+    verifying.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
+    verifying.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+    const timeout = setTimeout(() => verifying.kill("SIGKILL"), 10_000);
+    const [code, signal] = await new Promise<[number | null, NodeJS.Signals | null]>(
+      (resolveExit) => verifying.once("close", (...result) => resolveExit(result)),
+    );
+    clearTimeout(timeout);
+    assert.equal(signal, null, `verify did not exit after printing: ${stdout}${stderr}`);
+    assert.equal(code, 0, stderr);
+    assert.deepEqual(parseJsonOutput(stdout), { assetId, verified: true, status: 200 });
+  } finally {
+    if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    server.closeAllConnections();
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
 
 test(
   "packed production bins operate independently of the checkout",

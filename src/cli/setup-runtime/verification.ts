@@ -1,5 +1,6 @@
 import type { ConnectionCredential } from "../../cli-connection.ts";
 import type { ApplySetupResult } from "../../cli-setup.ts";
+import { discardBody } from "../response-body.ts";
 
 import type { SetupRuntimeDependencies } from "./dependencies.ts";
 import { SetupRuntimeError } from "./errors.ts";
@@ -17,16 +18,12 @@ function accessHeaders(credential: ConnectionCredential): Headers {
   });
 }
 
-async function cancelBody(response: Response): Promise<void> {
-  await response.body?.cancel().catch(() => undefined);
-}
-
 async function readBoundedJson(response: Response, signal: AbortSignal): Promise<unknown> {
   const rawLength = response.headers.get("content-length");
   if (rawLength !== null) {
     const length = Number(rawLength);
     if (Number.isFinite(length) && length > MAX_VERIFICATION_RESPONSE_BYTES) {
-      await cancelBody(response);
+      await discardBody(response);
       throw new Error("verification response is too large");
     }
   }
@@ -109,15 +106,15 @@ async function reachesWorker(
         ? expectedStatus(response.status)
         : response.status === expectedStatus;
     if (!statusMatches) {
-      await cancelBody(response);
+      await discardBody(response);
       return false;
     }
     if (expectedBody === undefined) {
-      await cancelBody(response);
+      await discardBody(response);
       return true;
     }
     if (!isJsonResponse(response)) {
-      await cancelBody(response);
+      await discardBody(response);
       return false;
     }
     return isExactJson(await readBoundedJson(response, controller.signal), expectedBody);

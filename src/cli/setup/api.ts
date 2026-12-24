@@ -1,3 +1,5 @@
+import { discardBody } from "../response-body.ts";
+
 import {
   CloudflareSetupError,
   MAX_PAGES,
@@ -22,7 +24,7 @@ async function readBoundedJson(response: Response): Promise<unknown> {
   if (rawLength !== null) {
     const length = Number(rawLength);
     if (Number.isFinite(length) && length > MAX_RESPONSE_BYTES) {
-      await response.body?.cancel().catch(() => undefined);
+      await discardBody(response);
       throw new CloudflareSetupError(
         "cloudflare_response_too_large",
         "Cloudflare API response exceeded the allowed size",
@@ -104,7 +106,7 @@ export class CloudflareApiClient {
     }
 
     if (response.status >= 300 && response.status < 400) {
-      await response.body?.cancel().catch(() => undefined);
+      await discardBody(response);
       throw new CloudflareSetupError(
         "cloudflare_redirect_rejected",
         "Cloudflare API redirects are not allowed",
@@ -112,7 +114,7 @@ export class CloudflareApiClient {
       );
     }
     if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined);
+      await discardBody(response);
       throw new CloudflareSetupError(
         "cloudflare_api_error",
         "Cloudflare API request failed",

@@ -11,6 +11,7 @@ import type {
 export interface ConnectionTokenInput {
   readonly isTTY?: boolean;
   readonly isRaw?: boolean;
+  readonly readableFlowing?: boolean | null;
   isPaused(): boolean;
   on(event: "data", listener: (chunk: string | Uint8Array) => void): unknown;
   on(event: "end", listener: () => void): unknown;

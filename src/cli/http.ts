@@ -1,5 +1,6 @@
 import { CliError, AuthenticatedRedirectError } from "./errors.ts";
 import { origin, origins } from "./origins.ts";
+import { discardBody } from "./response-body.ts";
 import type { CliDependencies } from "./types.ts";
 
 function ownerHeaders(dependencies: CliDependencies): Headers {
@@ -78,21 +79,26 @@ export async function authenticatedFetch(
     redirect: "manual",
   });
   if (response.status >= 300 && response.status < 400) {
+    await discardBody(response);
     throw new AuthenticatedRedirectError(response.status, response.headers.get("location"));
   }
   return response;
 }
 
 export async function responseData(response: Response): Promise<unknown> {
-  if (!response.ok)
+  if (!response.ok) {
+    await discardBody(response);
     throw new CliError(
       "api_error",
       `API request failed with status ${response.status}`,
       response.status,
     );
+  }
   if (response.status === 204) return null;
   const type = response.headers.get("content-type") ?? "";
-  return type.includes("application/json") ? response.json() : { status: response.status };
+  if (type.includes("application/json")) return response.json();
+  await discardBody(response);
+  return { status: response.status };
 }
 
 export async function api(

@@ -1,6 +1,7 @@
 import { AuthenticatedRedirectError, CliError } from "../errors.ts";
 import { api, authenticatedFetch } from "../http.ts";
 import { privateOrigin } from "../origins.ts";
+import { discardBody } from "../response-body.ts";
 import type { CliDependencies } from "../types.ts";
 import { decodePath } from "../../worker/artifact-path.ts";
 
@@ -86,6 +87,8 @@ export async function verify(
     }
     throw cause;
   }
+  // Only the status matters; cancel the artifact body so an unread body cannot hold its connection open.
+  await discardBody(response);
   if (!response.ok)
     throw new CliError(
       "verification_failed",
